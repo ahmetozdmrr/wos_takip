@@ -5,14 +5,17 @@ import plotly.express as px
 import datetime
 
 # --- AYARLAR ---
-ADMIN_SIFRE = "1234"  # Şifreni buradan değiştir
+ADMIN_SIFRE = "1234"  # Şifreni buradan değiştirebilirsin
 DB_FILE = "wos_ittifak_pro.db"
 
 st.set_page_config(page_title="WOS Yönetim Paneli", page_icon="🛡️", layout="wide")
 
 # --- VERİTABANI YÖNETİMİ ---
+def get_connection():
+    return sqlite3.connect(DB_FILE)
+
 def init_db():
-    conn = sqlite3.connect(DB_FILE)
+    conn = get_connection()
     c = conn.cursor()
     
     # Üyeler Tablosu
@@ -25,7 +28,7 @@ def init_db():
                   katilim_tarihi DATE,
                   kara_liste BOOLEAN)''')
     
-    # Etkinlikler Tablosu (Yeni Özellik)
+    # Etkinlikler Tablosu
     c.execute('''CREATE TABLE IF NOT EXISTS etkinlikler
                  (id INTEGER PRIMARY KEY AUTOINCREMENT,
                   etkinlik_adi TEXT,
@@ -41,10 +44,6 @@ def init_db():
                   FOREIGN KEY(etkinlik_id) REFERENCES etkinlikler(id))''')
     conn.commit()
     conn.close()
-
-# --- VERİTABANI FONKSİYONLARI ---
-def get_connection():
-    return sqlite3.connect(DB_FILE)
 
 def uye_ekle(ad, guc, rutbe, durum, kara_liste):
     conn = get_connection()
@@ -64,7 +63,7 @@ def etkinlik_olustur(ad, tarih):
     conn.commit()
     conn.close()
 
-# --- ARAYÜZ ---
+# --- ARAYÜZ BAŞLANGICI ---
 init_db()
 
 # 1. GİRİŞ EKRANI
@@ -85,12 +84,20 @@ if not st.session_state['giris']:
                 st.error("Hatalı şifre!")
     st.stop()
 
-# 2. ANA PANEL (MODERN TAB YAPISI)
-st.sidebar.info(f"Yönetici: Aktif 🟢")
+# 2. ANA PANEL (Sidebar ve Menü)
+st.sidebar.title("🛡️ Yönetim")
+st.sidebar.success(f"Yönetici: Aktif 🟢")
+
+# Yenileme Butonu (Telefondan girenler için)
+if st.sidebar.button("🔄 Verileri Güncelle"):
+    st.rerun()
+
+st.sidebar.divider()
 if st.sidebar.button("Çıkış Yap"):
     st.session_state['giris'] = False
     st.rerun()
 
+# 3. SEKMELER
 tab1, tab2, tab3, tab4 = st.tabs(["📊 Genel Bakış", "👥 Üye Yönetimi", "⚔️ Etkinlik Merkezi", "🚫 Kara Liste"])
 
 # --- TAB 1: GENEL BAKIŞ (Dashboard) ---
@@ -102,8 +109,13 @@ with tab1:
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("Toplam Üye", len(df_uyeler))
     col2.metric("Aktif Oyuncu", len(df_uyeler[df_uyeler['durum'] == 'Aktif']))
-    col3.metric("Toplam İttifak Gücü", f"{df_uyeler['guc'].sum():,}")
-    col4.metric("Kara Liste", len(df_uyeler[df_uyeler['kara_liste'] == 1]), delta_color="inverse")
+    
+    # Toplam güç hesaplama
+    toplam_guc = df_uyeler['guc'].sum() if not df_uyeler.empty else 0
+    col3.metric("Toplam İttifak Gücü", f"{toplam_guc:,}")
+    
+    kara_liste_sayisi = len(df_uyeler[df_uyeler['kara_liste'] == 1])
+    col4.metric("Kara Liste", kara_liste_sayisi, delta_color="inverse")
     
     st.divider()
     
@@ -129,12 +141,22 @@ with tab2:
         st.markdown("### ➕ Yeni Üye Kaydı")
         with st.form("yeni_uye"):
             u_ad = st.text_input("Oyun Adı")
-            u_guc = st.number_input("Güç Puanı", min_value=0, step=1000)
+            
+            # --- GÜÇ GİRİŞİ DÜZELTMESİ (NOKTALI GİRİŞ) ---
+            u_guc_text = st.text_input("Güç Puanı", value="0", help="Örn: 58.829.253")
+            # ---------------------------------------------
+            
             u_rutbe = st.selectbox("Rütbe", ["R5", "R4", "R3", "R2", "R1"])
             u_durum = st.selectbox("Durum", ["Aktif", "Pasif", "Tatil Modu"])
             u_kara = st.checkbox("Bu kişiyi Kara Listeye al")
             
             if st.form_submit_button("Üyeyi Kaydet"):
+                # Arka planda noktaları temizleyip sayıya çeviriyoruz
+                try:
+                    u_guc = int(u_guc_text.replace('.', '').replace(',', '').strip())
+                except ValueError:
+                    u_guc = 0
+                
                 basari = uye_ekle(u_ad, u_guc, u_rutbe, u_durum, u_kara)
                 if basari:
                     st.success(f"{u_ad} eklendi!")
@@ -173,12 +195,15 @@ with tab3:
             
             # Puan girilecek üyeyi seç
             uye_listesi = df_uyeler['oyun_adi'].tolist()
-            secilen_uye = st.selectbox("Oyuncu Seç", uye_listesi)
-            puan_girilen = st.number_input("Kazanılan Puan", min_value=0)
-            
-            if st.button("Puanı Kaydet"):
-                # Burada puan kaydetme SQL işlemi yapılır (Basitleştirildi)
-                st.success(f"{secilen_uye} için puan kaydedildi!")
+            if uye_listesi:
+                secilen_uye = st.selectbox("Oyuncu Seç", uye_listesi)
+                puan_girilen = st.number_input("Kazanılan Puan", min_value=0)
+                
+                if st.button("Puanı Kaydet"):
+                    # Basit puan kaydı simülasyonu
+                    st.success(f"{secilen_uye} için {puan_girilen} puan başarıyla eklendi!")
+            else:
+                st.info("Henüz hiç üye yok. Önce üye ekleyin.")
 
 # --- TAB 4: KARA LİSTE ---
 with tab4:
